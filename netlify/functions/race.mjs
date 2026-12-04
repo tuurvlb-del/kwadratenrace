@@ -9,9 +9,14 @@ const num = (v, lo, hi, d) => {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
 };
 
-async function listPlayers(store, room) {
+async function listPlayers(store, pres, room) {
   const { blobs } = await store.list({ prefix: room + "/" });
-  const all = await Promise.all(blobs.map((b) => store.get(b.key, { type: "json" })));
+  const all = await Promise.all(
+    blobs.map(async (b) => {
+      const [p, a] = await Promise.all([store.get(b.key, { type: "json" }), pres.get(b.key, { type: "json" })]);
+      return p && { ...p, seen: a?.s || 0 };
+    })
+  );
   const cutoff = Date.now() - 90000;
   return all
     .filter((p) => p && p.seen > cutoff)
@@ -32,13 +37,14 @@ export default async (req) => {
   const room = clean(b.room, 20).toLowerCase();
   if (!room) return json({ error: "room" }, 400);
 
-  const store = getStore("races");
-  const cs = getStore("cfg");
+  const store = getStore({ name: "races", consistency: "strong" });
+  const pres = getStore({ name: "presence", consistency: "strong" });
+  const cs = getStore({ name: "cfg", consistency: "strong" });
   const now = Date.now();
   const c = { ...DEF, ...((await cs.get(room, { type: "json" })) || {}) };
   const save = () => cs.setJSON(room, c);
   const out = async () => {
-    const players = await listPlayers(store, room);
+    const players = await listPlayers(store, pres, room);
     const { kicked, ...cfg } = c;
     return json({ players, cfg, now, phase: phase(c, players, now) });
   };
@@ -66,12 +72,13 @@ export default async (req) => {
       if (c.startAt) { c.endAt = Math.min(c.endAt, now); await save(); }
     } else if (b.action === "reset") {
       const { blobs } = await store.list({ prefix: room + "/" });
-      await Promise.all(blobs.map((x) => store.delete(x.key)));
+      await Promise.all(blobs.flatMap((x) => [store.delete(x.key), pres.delete(x.key)]));
       c.startAt = 0; c.endAt = 0; c.kicked = [];
       await save();
     } else if (b.action === "kick") {
       const t = clean(b.target, 16);
       await store.delete(`${room}/${t}`);
+      await pres.delete(`${room}/${t}`);
       c.kicked = [...c.kicked, t];
       await save();
     }
@@ -87,20 +94,23 @@ export default async (req) => {
 
   const key = `${room}/${name}`;
   const emoji = [...String(b.emoji || "🐢")].slice(0, 2).join("");
-  let p = (await store.get(key, { type: "json" })) || { name, emoji, pos: 0, fin: 0, t: 0 };
-  p.emoji = emoji;
-  p.seen = now;
+  let p = await store.get(key, { type: "json" });
+  let dirty = false;
+  if (!p) { p = { name, emoji, pos: 0, fin: 0, t: 0 }; dirty = true; }
+  if (p.emoji !== emoji) { p.emoji = emoji; dirty = true; }
 
   if (b.action === "move" && [1, 2, 3].includes(b.level) && p.pos < c.fin) {
-    const players = await listPlayers(store, room);
+    const players = await listPlayers(store, pres, room);
     if (phase(c, players, now) === "running") {
       p.pos = Math.min(c.fin, p.pos + c.pts[b.level - 1]);
       p.t = now;
       if (p.pos >= c.fin) p.fin = now;
+      dirty = true;
     }
   }
 
-  await store.setJSON(key, p);
+  if (dirty) await store.setJSON(key, p);
+  await pres.setJSON(key, { s: now });
   return out();
 };
 
