@@ -24,7 +24,7 @@ button:disabled{opacity:.5;cursor:default}
 .lane .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lane.me .nm{color:var(--pink)}
 .lane .sc{font-size:.8rem;opacity:.7;text-align:right}
-.rail{position:relative;height:42px;border-radius:21px;background:repeating-linear-gradient(90deg,#efe9ff 0 calc(100%/25 - 2px),#fff calc(100%/25 - 2px) calc(100%/25))}
+.rail{position:relative;height:42px;border-radius:21px;background:repeating-linear-gradient(90deg,#efe9ff 0 calc(100%/var(--n,25) - 2px),#fff calc(100%/var(--n,25) - 2px) calc(100%/var(--n,25)))}
 .lane.me .rail{outline:3px solid var(--yel)}
 .pawn{position:absolute;top:2px;font-size:1.7rem;line-height:38px;transition:left .7s cubic-bezier(.3,1.6,.5,1)}
 .flag{position:absolute;right:6px;top:6px;font-size:1.4rem}
@@ -63,12 +63,13 @@ button:disabled{opacity:.5;cursor:default}
 </section>
 
 <section id="game" hidden>
+  <div class="card" id="bar" style="text-align:center;font-size:1.4rem;font-weight:700"></div>
   <div class="card"><div id="track"></div></div>
-  <div class="card">
+  <div class="card" id="qcard" hidden>
     <div class="tabs" id="tabs">
-      <button data-l="1">🐢 Gemakkelijk<small>basisvormen · +1</small></button>
-      <button data-l="2">🐇 Gevorderd<small>eerst omvormen · +2</small></button>
-      <button data-l="3">🚀 Vraagstuk<small>+5</small></button>
+      <button data-l="1">🐢 Gemakkelijk<small></small></button>
+      <button data-l="2">🐇 Gevorderd<small></small></button>
+      <button data-l="3">🚀 Vraagstuk<small></small></button>
     </div>
     <p id="qtext"></p>
     <div id="qeq"></div>
@@ -79,12 +80,11 @@ button:disabled{opacity:.5;cursor:default}
 </section>
 
 <div id="win" hidden><div class="card"><div id="wintxt"></div><p>Gefeliciteerd! 🎉</p>
-<button id="reset">Nieuwe race (iedereen terug naar start)</button>
-<p class="hint">Alleen de leerkracht klikt hier.</p></div></div>
+<p class="hint">De leerkracht start een nieuwe race.</p></div></div>
 </main>
 
 <script>
-const FIN=25,GAIN={1:1,2:2,3:5},EMOJI=['🐢','🐇','🦊','🐸','🦄','🐙','🚀','🐱'];
+let FIN=25,cfg={pts:[1,2,5],penalty:3,fin:25},off=0,ph="";const EMOJI=['🐢','🐇','🦊','🐸','🦄','🐙','🚀','🐱'];
 const $=s=>document.querySelector(s);
 const rnd=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
 const pick=a=>a[rnd(0,a.length-1)];
@@ -198,17 +198,18 @@ function drawOpts(marks){
 }
 function solText(){return q.sols.length?q.sols.map(x=>f(x)).join(' of '):'geen oplossing'}
 async function check(){
-  if(locked||!sel.size||isWon())return;locked=true;$('#check').disabled=true;
+  if(locked||!sel.size||ph!=='running')return;locked=true;$('#check').disabled=true;
   const ch=[...sel].map(i=>q.opts[i]),none=ch.some(o=>o.val===null);
   const nums=ch.filter(o=>o.val!==null).map(o=>o.val).sort((a,b)=>a-b);
   const ok=none?(q.sols.length===0&&!nums.length):(nums.length===q.sols.length&&nums.every((v,i)=>v===q.sols[i]));
   drawOpts(true);
   if(ok){
-    $('#msg').textContent=`✅ Juist! +${GAIN[lvl]} vakje${GAIN[lvl]>1?'s':''}`;
-    try{const r=await api({action:'move',gain:GAIN[lvl]});players=r.players;drawTrack()}catch(e){}
+    $('#msg').textContent=`✅ Juist! +${cfg.pts[lvl-1]} vakje${cfg.pts[lvl-1]>1?'s':''}`;
+    try{const r=await api({action:'move',level:lvl});handle(r)}catch(e){}
     setTimeout(newQ,1400);
   }else{
-    let s=3;const tick=()=>{$('#msg').textContent=`❌ Oplossing: ${solText()}. Nieuwe vraag in ${s}…`;if(s--<=0)newQ();else setTimeout(tick,1000)};tick();
+    let s=cfg.penalty;const pen=()=>{if(s<=0)return newQ();$('#msg').textContent=`❌ Oplossing: ${solText()}. Nieuwe vraag in ${s}…`;s--;setTimeout(pen,1000)};
+    if(s===0){$('#msg').textContent=`❌ Oplossing: ${solText()}`;setTimeout(newQ,1500)}else pen();
   }
 }
 const isWon=()=>players.some(p=>p.fin);
@@ -227,17 +228,38 @@ function drawTrack(){
     el.querySelector('.sc').textContent=p.pos+'/'+FIN;
   });
   for(const [n,el] of lanes)if(!players.some(p=>p.name===n)){el.remove();lanes.delete(n)}
-  const win=players.filter(p=>p.fin).sort((a,b)=>a.fin-b.fin)[0];
-  $('#win').hidden=!win;if(win)$('#wintxt').textContent=`${win.emoji} ${win.name} wint de race!`;
-}
+  }
 async function api(extra){
   const r=await fetch('/api/race',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...me,...extra})});
-  if(!r.ok)throw new Error('server');return r.json();
+  const j=await r.json().catch(()=>({}));if(j.error==='kicked'){alert('Je bent uit de race verwijderd.');location.reload()}if(!r.ok)throw new Error('server');return j;
 }
 async function sync(){
   if(busy)return;busy=true;
-  try{const r=await api({action:'sync'});players=r.players;drawTrack()}catch(e){}
+  try{handle(await api({action:'sync'}))}catch(e){}
   busy=false;
+}
+
+// ---------- fases, timer, status ----------
+const mmss=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const phaseNow=()=>{const t=Date.now()+off;if(!cfg.startAt)return'lobby';if(t<cfg.startAt)return'countdown';
+  if(players.some(p=>p.fin)||t>=cfg.endAt)return'ended';return'running'};
+function winner(){
+  const f=players.filter(p=>p.fin).sort((a,b)=>a.fin-b.fin)[0];if(f)return f;
+  const t=[...players].sort((a,b)=>b.pos-a.pos||(a.t||0)-(b.t||0))[0];return t&&t.pos>0?t:null;
+}
+function updTabs(){const n=['basisvormen','eerst omvormen','vraagstukje'];
+  document.querySelectorAll('#tabs small').forEach((s,i)=>s.textContent=`${n[i]} · +${cfg.pts[i]}`)}
+function handle(r){players=r.players;cfg=r.cfg;FIN=cfg.fin;off=r.now-Date.now();
+  document.documentElement.style.setProperty('--n',FIN);updTabs();drawTrack();tick()}
+function tick(){
+  const t=Date.now()+off,p=phaseNow();
+  if(p!==ph){ph=p;$('#qcard').hidden=p!=='running';if(p==='running')newQ()}
+  const n=Math.ceil((cfg.startAt-t)/1000)-1;
+  $('#bar').textContent=p==='lobby'?'⏳ Wachten tot de leerkracht de race start…'
+    :p==='countdown'?(n>0?n:'GO! 🏁')
+    :p==='running'?(cfg.endAt>1e15?'🏃 Race bezig!':'⏱ '+mmss(cfg.endAt-t)):'🏁 Race afgelopen';
+  const w=p==='ended'?winner():null;
+  $('#win').hidden=p!=='ended';$('#wintxt').textContent=w?`${w.emoji} ${w.name} wint de race!`:'⏱ Tijd om!';
 }
 
 // ---------- start ----------
@@ -248,13 +270,12 @@ const qs=new URLSearchParams(location.search);if(qs.get('room'))$('#room').value
 $('#go').onclick=async()=>{
   me.room=$('#room').value.trim().toLowerCase();me.name=$('#name').value.trim();
   if(!me.room||!me.name){$('#jerr').textContent='Vul klascode en naam in.';return}
-  try{const r=await api({action:'sync'});players=r.players}catch(e){$('#jerr').textContent='Kan niet verbinden met de server.';return}
-  $('#join').hidden=true;$('#game').hidden=false;drawTrack();newQ();setInterval(sync,2000);
+  try{handle(await api({action:'sync'}))}catch(e){$('#jerr').textContent='Kan niet verbinden met de server.';return}
+  $('#join').hidden=true;$('#game').hidden=false;drawTrack();setInterval(sync,2000);setInterval(tick,250);tick();
 };
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b||locked)return;lvl=+b.dataset.l;newQ()};
 $('#opts').onclick=e=>{const b=e.target.closest('.opt');if(!b||locked)return;const i=+b.dataset.i;sel.has(i)?sel.delete(i):sel.add(i);drawOpts()};
 $('#check').onclick=check;
-$('#reset').onclick=async()=>{try{const r=await api({action:'reset'});players=[];await sync()}catch(e){}};
 </script>
 </body>
 </html>

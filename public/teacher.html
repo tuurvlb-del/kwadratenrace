@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kwadratenrace – leerkracht</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#2b2350;--pur:#7c4dff;--pink:#ff5fa2;--yel:#ffd23f}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Fredoka',system-ui,sans-serif;color:var(--ink);background:linear-gradient(160deg,#e9e0ff,#ffe3f1 60%,#fff4c9);min-height:100vh}
+main{max-width:900px;margin:0 auto;padding:14px}
+h1{margin:6px 0 12px;font-size:1.8rem;text-align:center}
+.card{background:#fff;border-radius:22px;padding:16px;box-shadow:0 6px 0 rgba(43,35,80,.12);margin-bottom:14px}
+input{font:inherit;width:100%;padding:8px 12px;border:3px solid #d8ccff;border-radius:12px;margin:4px 0 8px}
+label{font-size:.9rem;display:block}
+button{font:inherit;font-weight:600;cursor:pointer;border:0;border-radius:14px;padding:10px 16px;background:var(--pur);color:#fff;box-shadow:0 4px 0 #4b2bb8}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #4b2bb8}
+button:disabled{opacity:.4;cursor:default}
+button.g{background:#2ecc71;box-shadow:0 4px 0 #1b9a50}button.r{background:#ff5252;box-shadow:0 4px 0 #c43030}button.o{background:#ff9f1c;box-shadow:0 4px 0 #c47400}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 12px}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.pl{display:inline-flex;align-items:center;gap:6px;background:#f1ebff;border-radius:12px;padding:4px 6px 4px 10px;margin:3px}
+.pl button{padding:0 8px;box-shadow:none;background:#ff5252;border-radius:8px}
+.lane{display:grid;grid-template-columns:110px 1fr 56px;gap:8px;align-items:center;margin:6px 0}
+.lane .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lane .sc{font-size:.85rem;opacity:.7;text-align:right}
+.rail{position:relative;height:46px;border-radius:23px;background:repeating-linear-gradient(90deg,#efe9ff 0 calc(100%/var(--n,25) - 2px),#fff calc(100%/var(--n,25) - 2px) calc(100%/var(--n,25)))}
+.pawn{position:absolute;top:3px;font-size:1.8rem;line-height:40px;transition:left .7s cubic-bezier(.3,1.6,.5,1)}
+.flag{position:absolute;right:6px;top:7px;font-size:1.4rem}
+#bar{text-align:center;font-size:1.8rem;font-weight:700}
+#bm{position:fixed;top:10px;right:10px;z-index:5}
+body.beamer #panel{display:none}
+body.beamer h1{display:none}
+body.beamer #bar{font-size:3rem}
+body.beamer .lane{grid-template-columns:200px 1fr 70px;font-size:1.4rem}
+body.beamer .rail{height:60px}body.beamer .pawn{font-size:2.4rem;line-height:54px}
+.hint{font-size:.85rem;opacity:.7}
+</style>
+</head>
+<body>
+<main>
+<h1>👩‍🏫 Kwadratenrace – leerkracht</h1>
+
+<section id="login" class="card">
+  <label>Klascode<input id="room" maxlength="20" placeholder="bv. 5ww"></label>
+  <label>Leerkrachtcode<input id="code" type="password"></label>
+  <button id="go">Openen</button>
+  <p id="err" class="hint"></p>
+</section>
+
+<section id="app" hidden>
+  <button id="bm" class="o">📺 Beamer</button>
+  <div id="panel">
+    <div class="card">
+      <div>Leerlingen gaan naar <b id="lnk"></b> en kiezen een eigen naam.</div>
+      <div class="grid" style="margin-top:10px">
+        <label>Duur (min, 0 = geen limiet)<input id="dur" type="number" min="0" max="120"></label>
+        <label>Lengte van de baan (vakjes)<input id="fin" type="number" min="5" max="100"></label>
+        <label>Straftijd bij fout (sec)<input id="pen" type="number" min="0" max="30"></label>
+        <label>🐢 punten<input id="p1" type="number" min="1"></label>
+        <label>🐇 punten<input id="p2" type="number" min="1"></label>
+        <label>🚀 punten<input id="p3" type="number" min="1"></label>
+      </div>
+      <button id="save">Instellingen opslaan</button>
+      <span class="hint"> Aanpasbaar zolang de race niet gestart is.</span>
+    </div>
+    <div class="card btns">
+      <button id="start" class="g">▶ Start race</button>
+      <button id="stop" class="o">⏹ Stop nu</button>
+      <button id="reset" class="r">🔄 Reset (terug naar lobby)</button>
+    </div>
+    <div class="card"><b>Leerlingen (<span id="cnt">0</span>)</b> <span class="hint">– ✖ verwijdert een leerling uit de race</span><div id="plist"></div></div>
+  </div>
+  <div class="card" id="bar"></div>
+  <div class="card"><div id="track"></div></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let room='',code='',cfg={startAt:0,endAt:0,pts:[1,2,5],fin:25},players=[],off=0,loaded=false,lastKey='',ph='';
+const lanes=new Map();
+async function api(a,extra={}){
+  const r=await fetch('/api/race',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({room,code,action:a,...extra})});
+  const j=await r.json().catch(()=>({error:'server'}));if(!r.ok)throw j;return j;
+}
+const mmss=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const phaseNow=()=>{const t=Date.now()+off;if(!cfg.startAt)return'lobby';if(t<cfg.startAt)return'countdown';
+  if(players.some(p=>p.fin)||t>=cfg.endAt)return'ended';return'running'};
+function winner(){const f=players.filter(p=>p.fin).sort((a,b)=>a.fin-b.fin)[0];if(f)return f;
+  const t=[...players].sort((a,b)=>b.pos-a.pos||(a.t||0)-(b.t||0))[0];return t&&t.pos>0?t:null}
+function handle(r){
+  players=r.players;cfg=r.cfg;off=r.now-Date.now();
+  document.documentElement.style.setProperty('--n',cfg.fin);
+  if(!loaded){loaded=true;$('#dur').value=cfg.duration;$('#fin').value=cfg.fin;$('#pen').value=cfg.penalty;
+    cfg.pts.forEach((v,i)=>$('#p'+(i+1)).value=v)}
+  draw();tick();
+}
+function draw(){
+  const box=$('#track');
+  players.forEach(p=>{
+    let el=lanes.get(p.name);
+    if(!el){el=document.createElement('div');el.className='lane';
+      el.innerHTML='<div class="nm"></div><div class="rail"><span class="pawn"></span><span class="flag">🏁</span></div><div class="sc"></div>';
+      lanes.set(p.name,el);box.appendChild(el)}
+    el.querySelector('.nm').textContent=p.name;
+    const pw=el.querySelector('.pawn');pw.textContent=p.emoji;pw.style.left=`calc(${p.pos/cfg.fin} * (100% - 44px))`;
+    el.querySelector('.sc').textContent=p.pos+'/'+cfg.fin;
+  });
+  for(const [n,el] of lanes)if(!players.some(p=>p.name===n)){el.remove();lanes.delete(n)}
+  $('#cnt').textContent=players.length;
+  const key=players.map(p=>p.name).join('|');
+  if(key!==lastKey){lastKey=key;
+    $('#plist').innerHTML=players.map(p=>`<span class="pl"></span>`).join('');
+    document.querySelectorAll('#plist .pl').forEach((el,i)=>{
+      el.append(players[i].emoji+' '+players[i].name+' ');
+      const b=document.createElement('button');b.textContent='✖';b.dataset.n=players[i].name;el.append(b)});
+  }
+}
+function tick(){
+  const t=Date.now()+off,p=phaseNow(),n=Math.ceil((cfg.startAt-t)/1000)-1;
+  let txt=p==='lobby'?'⏳ Lobby – wachten op start'
+    :p==='countdown'?(n>0?n:'GO! 🏁')
+    :p==='running'?(cfg.endAt>1e15?'🏃 Race bezig':'⏱ '+mmss(cfg.endAt-t))
+    :(()=>{const w=winner();return w?`🏆 ${w.emoji} ${w.name} wint!`:'🏁 Tijd om!'})();
+  $('#bar').textContent=txt;
+  $('#start').disabled=p!=='lobby';$('#stop').disabled=!(p==='countdown'||p==='running');$('#save').disabled=p!=='lobby';
+}
+async function act(a,extra){try{handle(await api(a,extra))}catch(e){alert(e.error==='notlobby'?'Enkel in de lobby aan te passen (eerst resetten).':'Er ging iets mis ('+(e.error||'')+').')}}
+async function poll(){try{handle(await api('state'))}catch(e){}}
+$('#go').onclick=async()=>{
+  room=$('#room').value.trim().toLowerCase();code=$('#code').value;
+  if(!room||!code){$('#err').textContent='Vul beide velden in.';return}
+  try{const r=await api('auth');$('#login').hidden=true;$('#app').hidden=false;
+    $('#lnk').textContent=`${location.origin}/?room=${room}`;handle(r);setInterval(poll,1500);setInterval(tick,250)}
+  catch(e){$('#err').textContent=e.error==='nocode'?'Stel eerst TEACHER_CODE in bij Netlify (Site configuration → Environment variables) en deploy opnieuw.':e.error==='badcode'?'Verkeerde leerkrachtcode.':'Kan niet verbinden.'}
+};
+$('#save').onclick=()=>act('cfg',{duration:+$('#dur').value,fin:+$('#fin').value,penalty:+$('#pen').value,pts:[+$('#p1').value,+$('#p2').value,+$('#p3').value]});
+$('#start').onclick=()=>act('start');
+$('#stop').onclick=()=>act('stop');
+$('#reset').onclick=()=>{if(confirm('Alle posities wissen en terug naar de lobby?'))act('reset')};
+$('#plist').onclick=e=>{const b=e.target.closest('button');if(b&&confirm('Verwijder '+b.dataset.n+'?'))act('kick',{target:b.dataset.n})};
+$('#bm').onclick=()=>{document.body.classList.toggle('beamer');$('#bm').textContent=document.body.classList.contains('beamer')?'✖ Sluit beamer':'📺 Beamer'};
+</script>
+</body>
+</html>
